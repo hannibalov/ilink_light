@@ -60,7 +60,7 @@ Once the installation is complete, iLink Light will discover your iLink-compatib
 
 ## Ceiling fan (RF, ESPHome)
 
-Many of these ceiling lights come with a matching ceiling fan that is controlled over 433 MHz RF instead of Bluetooth. The [`esphome_ceiling_fan/`](esphome_ceiling_fan/README.md) folder contains an ESPHome (ESP32 + CC1101) project that exposes such a fan to Home Assistant, along with the captured remote codes and research notes. It is a separate firmware project and is not installed by the Marketplace.
+Many of these ceiling lights come with a matching ceiling fan that is controlled over 433 MHz RF instead of Bluetooth. The [`esphome_ceiling_fan/`](esphome_ceiling_fan/README.md) folder contains an ESPHome (ESP32 + CC1101) project that exposes such a fan to Home Assistant, along with the captured remote codes and research notes. This project is my own original work (by [@hannibalov](https://github.com/hannibalov)). It is a separate firmware project and is not installed by the Marketplace.
 
 ## Support and Contribution
 
