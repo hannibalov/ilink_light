@@ -20,16 +20,20 @@ from .commands import (
 from .const import LOGGER
 
 
-# Keep the BLE connection open for a while after the last command. Connecting
-# takes seconds, a write on an open connection takes milliseconds, so keeping the
-# link warm is what makes the light feel responsive. The light only accepts one
-# connection at a time, so it is released again after this idle period (e.g. so the
-# phone app can connect).
+# Connecting takes seconds, a write on an open connection takes milliseconds, so an
+# open link is what makes the light feel responsive. By default (keep_alive) the
+# link stays open and is re-opened in the background if it drops. Without keep_alive
+# it is released after this idle period, e.g. so the phone app can connect (the
+# light accepts only one connection at a time).
 IDLE_DISCONNECT_SECONDS = 30
 WRITE_TIMEOUT_SECONDS = 1
 # The first write on a fresh connection is the one most likely to get lost, so it
 # is confirmed (longer timeout) and sent again once if the light does not answer.
 FIRST_WRITE_TIMEOUT_SECONDS = 3
+# With keep_alive the connection is never closed on purpose; if it drops anyway
+# it is re-opened in the background, backing off while the light is unreachable.
+RECONNECT_BASE_SECONDS = 2
+RECONNECT_MAX_SECONDS = 60
 
 
 class LightBtClient:
@@ -40,10 +44,16 @@ class LightBtClient:
         hass,
         address: str,
         callback: Callable[[ResponseStatus], Awaitable[None]] | None = None,
+        keep_alive: bool = False,
     ) -> None:
         self._hass = hass
         self._address = address
         self._callback = callback
+        self._keep_alive = keep_alive
+        self._closed = False  # set on shutdown: never reconnect again
+        self._closing = False  # we are closing the link ourselves
+        self._reconnect_unsub = None
+        self._reconnect_attempts = 0
         self._bt_client: BleakClient | None = None
         self._ble_device: BLEDevice | None = None
         self._status: ResponseStatus | None = None
@@ -73,6 +83,40 @@ class LightBtClient:
         LOGGER.debug("Disconnected from %s", self._address)
         self._bt_client = None
         self._cancel_idle()
+        if self._keep_alive and not self._closing and not self._closed:
+            # the light (or the adapter) dropped the link: bring it back in the
+            # background so the next command does not have to wait for it
+            self._schedule_reconnect(RECONNECT_BASE_SECONDS)
+
+    def _schedule_reconnect(self, delay: float) -> None:
+        if self._reconnect_unsub is None:
+            self._reconnect_unsub = async_call_later(
+                self._hass, delay, self._async_reconnect
+            )
+
+    def _cancel_reconnect(self) -> None:
+        if self._reconnect_unsub is not None:
+            self._reconnect_unsub()
+            self._reconnect_unsub = None
+
+    async def _async_reconnect(self, _now) -> None:
+        self._reconnect_unsub = None
+        if self._closed:
+            return
+        async with self._lock:
+            if not self._closed:
+                await self._ensure_connected(retries=1)
+
+    def _connect_failed(self) -> None:
+        """Keep trying in the background (with back-off) while the light is unreachable."""
+        if self._keep_alive and not self._closed:
+            self._reconnect_attempts += 1
+            self._schedule_reconnect(
+                min(
+                    RECONNECT_BASE_SECONDS * 2**self._reconnect_attempts,
+                    RECONNECT_MAX_SECONDS,
+                )
+            )
 
     def _cancel_idle(self) -> None:
         if self._idle_unsub is not None:
@@ -81,6 +125,8 @@ class LightBtClient:
 
     def _reset_idle(self) -> None:
         self._cancel_idle()
+        if self._keep_alive:
+            return
         self._idle_unsub = async_call_later(
             self._hass, IDLE_DISCONNECT_SECONDS, self._async_idle_disconnect
         )
@@ -106,6 +152,7 @@ class LightBtClient:
             self._ble_device = ble_device
         if not self._ble_device:
             LOGGER.info("Light %s is not visible to Home Assistant", self._address)
+            self._connect_failed()
             return False
 
         client: BleakClient | None = None
@@ -130,9 +177,11 @@ class LightBtClient:
                     await client.disconnect()
                 except Exception:  # noqa: BLE001
                     pass
+            self._connect_failed()
             return False
 
         self._bt_client = client
+        self._reconnect_attempts = 0
         self._write_without_response = self._supports_write_without_response(client)
         self._fresh = True
         self._read_advertisement_info()
@@ -166,15 +215,21 @@ class LightBtClient:
             return ok
 
     async def disconnect(self, force: bool = False) -> None:
-        """Close the connection."""
+        """Close the connection. With force=True (shutdown) it stays closed."""
         self._cancel_idle()
+        if force:
+            self._closed = True
+            self._cancel_reconnect()
         client, self._bt_client = self._bt_client, None
         if client is not None:
+            self._closing = True
             try:
                 LOGGER.debug("disconnecting %s", self._address)
                 await client.disconnect()
             except Exception as err:  # noqa: BLE001
                 LOGGER.warning("Error disconnecting %s! %s", self._address, err)
+            finally:
+                self._closing = False
 
     def _read_advertisement_info(self) -> None:
         self.service_info = bluetooth.async_last_service_info(

@@ -33,7 +33,8 @@
         "title": "iLink Light options",
         "data": {
           "scan_interval": "Scan interval in seconds",
-          "scan_interval_fast": "Fast scan interval in seconds (used briefly after a command)"
+          "scan_interval_fast": "Fast scan interval in seconds (used briefly after a command)",
+          "keep_alive": "Keep the Bluetooth connection open (fast commands; blocks the phone app)"
         }
       }
     }

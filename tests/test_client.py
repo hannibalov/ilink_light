@@ -55,14 +55,14 @@ def fake(hass: HomeAssistant):
 async def make_client(hass: HomeAssistant, fake):
     created: list[LightBtClient] = []
 
-    def _make() -> LightBtClient:
-        c = LightBtClient(hass, MAC)
+    def _make(**kwargs) -> LightBtClient:
+        c = LightBtClient(hass, MAC, **kwargs)
         created.append(c)
         return c
 
     yield _make
     for c in created:  # cancels the idle timer like unloading the entry does
-        await c.disconnect()
+        await c.disconnect(force=True)
 
 
 async def test_connection_is_reused_between_commands(hass, fake, make_client):
@@ -77,7 +77,7 @@ async def test_connection_is_reused_between_commands(hass, fake, make_client):
 
 async def test_idle_timeout_disconnects_then_reconnects(hass, fake, make_client):
     clients, est = fake
-    client = make_client()
+    client = make_client(keep_alive=False)
     await client.turn_on()
     async_fire_time_changed(
         hass, dt_util.utcnow() + timedelta(seconds=IDLE_DISCONNECT_SECONDS + 1)
@@ -219,3 +219,95 @@ async def test_connect_failure_raises_connection_error(hass, fake, make_client):
     with pytest.raises(ConnectionError):
         await client.turn_on()
     assert not client.busy
+
+
+# -- keep-alive ---------------------------------------------------------------
+
+
+async def _advance(hass, seconds):
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))
+    await hass.async_block_till_done()
+
+
+async def test_keep_alive_never_closes_an_idle_connection(hass, fake, make_client):
+    clients, est = fake
+    client = make_client(keep_alive=True)
+    await client.turn_on()
+    await _advance(hass, IDLE_DISCONNECT_SECONDS * 20)
+    assert client.is_connected()
+    clients[0].disconnect.assert_not_awaited()
+    await client.turn_off()
+    assert est.await_count == 1
+
+
+async def test_keep_alive_reconnects_after_the_link_drops(hass, fake, make_client):
+    clients, est = fake
+    client = make_client(keep_alive=True)
+    await client.turn_on()
+    # the light / adapter drops the link
+    clients[0].is_connected = False
+    client._on_disconnected(clients[0])
+    assert not client.is_connected()
+    await _advance(hass, mod.RECONNECT_BASE_SECONDS + 1)
+    assert est.await_count == 2
+    assert client.is_connected()
+
+
+async def test_reconnect_backs_off_while_the_light_is_unreachable(hass, fake, make_client):
+    clients, est = fake
+    client = make_client(keep_alive=True)
+    await client.turn_on()
+    est.side_effect = OSError("out of range")
+    delays: list[float] = []
+    real = mod.async_call_later
+
+    def spy(hass_, delay, action):
+        delays.append(delay)
+        return real(hass_, delay, action)
+
+    with patch.object(mod, "async_call_later", side_effect=spy):
+        clients[0].is_connected = False
+        client._on_disconnected(clients[0])
+        for _ in range(8):
+            await _advance(hass, mod.RECONNECT_MAX_SECONDS + 1)
+
+    # first retry quickly, then doubling, capped
+    assert delays[0] == mod.RECONNECT_BASE_SECONDS
+    assert delays[1:4] == [4, 8, 16]
+    assert max(delays) == mod.RECONNECT_MAX_SECONDS
+
+    est.side_effect = _establisher(clients)  # light is back
+    await _advance(hass, mod.RECONNECT_MAX_SECONDS + 1)
+    assert client.is_connected()
+    assert client._reconnect_attempts == 0
+
+
+def _establisher(clients):
+    async def establish(*args, **kwargs):
+        c = FakeBleak()
+        clients.append(c)
+        return c
+
+    return establish
+
+
+async def test_deliberate_disconnect_does_not_reconnect(hass, fake, make_client):
+    clients, est = fake
+    client = make_client(keep_alive=True)
+    await client.turn_on()
+    await client.disconnect(force=True)
+    client._on_disconnected(clients[0])
+    await _advance(hass, mod.RECONNECT_MAX_SECONDS * 2)
+    assert est.await_count == 1
+    assert not client.is_connected()
+
+
+async def test_failed_first_connect_keeps_retrying_in_background(hass, fake, make_client):
+    clients, est = fake
+    est.side_effect = OSError("not ready")
+    client = make_client(keep_alive=True)
+    with pytest.raises(ConnectionError):
+        await client.turn_on()
+    est.side_effect = _establisher(clients)
+    await _advance(hass, mod.RECONNECT_MAX_SECONDS + 1)
+    assert client.is_connected()

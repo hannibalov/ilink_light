@@ -22,10 +22,6 @@ async def test_setup_and_unload(hass: HomeAssistant, enable_bluetooth) -> None:
             "custom_components.ilink_light.light_bt_client.LightBtClient.connect",
             AsyncMock(return_value=False),
         ),
-        patch(
-            "custom_components.ilink_light.light_bt_client.LightBtClient.disconnect",
-            AsyncMock(),
-        ),
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()

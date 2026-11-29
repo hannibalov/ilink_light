@@ -95,7 +95,11 @@ async def test_options_flow(hass: HomeAssistant, enable_bluetooth) -> None:
             result["flow_id"], {"scan_interval": 120, "scan_interval_fast": 6}
         )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options == {"scan_interval": 120, "scan_interval_fast": 6}
+    assert entry.options == {
+        "scan_interval": 120,
+        "scan_interval_fast": 6,
+        "keep_alive": True,
+    }
 
 
 async def test_migrate_v2_splits_devices(hass: HomeAssistant, enable_bluetooth) -> None:

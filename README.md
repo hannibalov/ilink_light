@@ -55,6 +55,10 @@ Docs: [Marketplace](https://www.home-assistant.io/integrations/marketplace/).
 
 Lights are auto-discovered over Bluetooth. Accept the discovery notification, or go to **Settings → Devices & services → Add integration → iLink Light** and pick the light (or type its MAC address). Each light is its own config entry.
 
+## Keeping the connection open (fast commands)
+
+Opening a Bluetooth connection to these lights takes a few seconds, so by default the integration **keeps the connection to each light open** and re-opens it in the background if it drops (with back-off while the light is out of range). Commands are then sent immediately. The lights accept only **one connection at a time**, so while Home Assistant holds it the light's phone app cannot connect. If you still use the phone app, open the light's **Configure** options and turn off *Keep the Bluetooth connection open*; the connection is then closed 30 seconds after the last command.
+
 ## Upgrading from 0.1.x
 
 Earlier versions kept all lights in a single config entry. On first start the first light keeps its entry and entity; the other lights are re-created as separate entries (their entities are recreated, so entity IDs and history of those lights may change). Newly created light entities are named after the device (`light.<name>` instead of `light.<name>_light`). Back up your configuration first.
