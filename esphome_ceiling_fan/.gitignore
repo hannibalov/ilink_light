@@ -1,5 +1,2 @@
 libraries/
-*.jpg
-*.jpeg
-*.png
-*.webp
+photo_*

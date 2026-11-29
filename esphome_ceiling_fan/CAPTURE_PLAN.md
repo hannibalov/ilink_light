@@ -107,7 +107,7 @@ For each button:
 
 ## Step 5: Per-Button Capture Matrix
 
-The physical remote (both Remote A and Remote B are the same "P&B FAN" model) has **11 buttons**. Capture data for **every** button on **both** remotes before attempting a full Home Assistant mapping. Clean CC1101 captures are saved in `captures/` (see `captures/parsed_results.md` for the denoised pulse arrays and decoded 32-bit codes) — cross-checked across 3 independent captures at **65 pulses, ~250/750-780µs units, ~8.1ms inter-frame gap** for Remote A.
+The physical remote (see `remote.jpeg`, both Remote A and Remote B are the same "P&B FAN" model) has **11 buttons**. Capture data for **every** button on **both** remotes before attempting a full Home Assistant mapping. Clean CC1101 captures are saved in `captures/` (see `captures/parsed_results.md` for the denoised pulse arrays and decoded 32-bit codes) — cross-checked across 3 independent captures at **65 pulses, ~250/750-780µs units, ~8.1ms inter-frame gap** for Remote A.
 
 **RESOLVED (2026-08-05) — button_id encodes the absolute target speed level, NOT a tap/hold distinction.** Confirmed with a complete cross-validated table: captured every up-transition (1->2->3->4->5->6) and every down-transition (6->5->4->3->2->1), and each target level's button_id matches exactly regardless of direction (e.g. both `1->2` and `3->2` give `0x09` for level 2). Full table in `captures/parsed_results.md` "COMPLETE — Remote A speed level table". **Remote A's speed control (all 6 levels + off) is fully mapped and wired into `fan_controls/esphome_test.yaml`.**
 

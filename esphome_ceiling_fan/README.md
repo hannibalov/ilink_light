@@ -18,6 +18,8 @@ This project solves this by using a **CC1101** transceiver, which handles OOK (O
 
 ⚠️ **CRITICAL: Power the CC1101 from 3.3V ONLY.** Connecting it to 5V will permanently damage the chip. The ESP32's 3V3 pin is perfect for this.
 
+The remote this was captured from is shown in [`remote.jpeg`](remote.jpeg), and the transceiver hardware in [`transceiver.jpeg`](transceiver.jpeg).
+
 ## Wiring (ESP32 to CC1101)
 
 | CC1101 Pin | ESP32 Pin | Notes |
