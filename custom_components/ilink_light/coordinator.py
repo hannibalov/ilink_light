@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import functools
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -11,8 +10,8 @@ from homeassistant.components.light import (
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_RGB_COLOR,
 )
-from homeassistant.core import HassJob, HassJobType, HomeAssistant
-from homeassistant.helpers import device_registry, event
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .commands import ColorTempLevelUtil, ResponseStatus
@@ -49,9 +48,6 @@ class LightCoordinator(DataUpdateCoordinator):
     _normal_poll_interval = 60
     _fast_poll_interval = 10
     _initialized = False
-    _request_status_update = True
-    _unsub_update_state: event.CALLBACK_TYPE | None = None
-    _concurent_update_state = 0
 
     def __init__(self, hass: HomeAssistant, entry: ILinkConfigEntry) -> None:
         self.device_name = entry.data[CONF_NAME]
@@ -73,6 +69,8 @@ class LightCoordinator(DataUpdateCoordinator):
         )
 
         self._client = LightBtClient(hass, self.address, self._client_status_updated)
+        # Commands (which can be several writes) must not interleave
+        self._command_lock = asyncio.Lock()
 
         # Initialize state in case of new integration
         self.data = {}
@@ -89,7 +87,6 @@ class LightCoordinator(DataUpdateCoordinator):
         self.data[LightState.POWER] = status.on
         self.data[LightState.RGB] = status.rgb
 
-        self._request_status_update = False
         self.async_set_updated_data(self.data)
 
     def _set_poll_mode(self, fast: bool):
@@ -104,30 +101,23 @@ class LightCoordinator(DataUpdateCoordinator):
             if self._fast_poll_count > 1:
                 self._set_poll_mode(fast=False)
 
-    async def _disconnect(self):
-        await self._client.disconnect()
-
     async def _async_update_data(self):
-        # skip update if we are sending commands right now
+        # skip the poll while a command is being sent
         if self._client.busy:
             self._set_poll_mode(fast=True)
             return self.data
 
         self._update_poll()
 
-        if not self._initialized:
-            await self._initialize()
-
         try:
-            if (not self._client.waiting_status_update) or self._request_status_update:
-                if await self._client.connect():
-                    await self._client.request_status_update()
-
-            # do not keep constant connection to the device
-            await self._disconnect()
-        finally:
-            # next time update status
-            self._request_status_update = True
+            # the answer arrives as a notification (see _client_status_updated)
+            await self._client.request_status_update()
+        except Exception as err:  # noqa: BLE001
+            # the light may be off the grid; keep the last known state
+            LOGGER.debug("Status poll of %s failed: %s", self.address, err)
+        else:
+            if not self._initialized:
+                await self._initialize()
 
         return self.data
 
@@ -151,52 +141,32 @@ class LightCoordinator(DataUpdateCoordinator):
     def state(self) -> dict:
         return self.data
 
-    async def async_update_state(self, key: LightState, value) -> bool:
-        if self._unsub_update_state:
-            self._unsub_update_state()
-            self._unsub_update_state = None
+    async def async_update_state(self, key: LightState | str, value) -> bool:
+        """Send one command to the light (commands are queued, never dropped)."""
+        async with self._command_lock:
+            return await self._async_update_state(key, value)
 
-        if self._client.busy:
-            job = HassJob(
-                functools.partial(self._async_update_state_debounced, key, value),
-                "async_update_state",
-                job_type=HassJobType.Coroutinefunction,
-            )
-            # delay a bit so we don't flood too many messages too quickly
-            self._unsub_update_state = event.async_call_later(
-                self.hass, dt.timedelta(seconds=1), job
-            )
-            self._concurent_update_state += 1
-            if self._concurent_update_state > 9:
-                # 1/10 let's make try to call it anyway
-                # at least user will be notified in case of error
-                self._concurent_update_state = 0
-                raise RuntimeError(
-                    "Not able to send Command - device is busy! Try again later!"
-                )
-        else:
-            await self._async_update_state(key, value)
+    async def _async_update_state(self, key: LightState | str, value) -> bool:
+        level = None
+        if key == LightState.COLORTEMP:
+            level = ColorTempLevelUtil.color_temp_to_level(int(value))
+            value = ColorTempLevelUtil.level_to_color_temp(level)
+        elif key not in (
+            LightState.BRIGHTNESS,
+            LightState.RGB,
+            LightState.POWER,
+            "scene",
+        ):
+            return False
 
-    async def _async_update_state_debounced(self, date, key, value) -> None:
-        self._unsub_update_state = None
-        self._concurent_update_state = 0
-        LOGGER.debug(
-            "_async_update_state_debounced date:%s, %s - %s", date, key, value
-        )
-        await self._async_update_state(key, value)
+        # Show the new state right away; the real status confirms it on the next poll
+        self.state[key] = value
+        self.async_set_updated_data(self.state)
 
-    async def _async_update_state(self, key: LightState, value) -> bool:
-        self._request_status_update = True
-        await self.ensure_connected()
-
-        # Write data back
         match key:
             case LightState.BRIGHTNESS:
                 await self._client.set_brightness(int(value))
             case LightState.COLORTEMP:
-                kelvin = int(value)
-                level = ColorTempLevelUtil.color_temp_to_level(kelvin)
-                value = ColorTempLevelUtil.level_to_color_temp(level)
                 await self._client.set_white_temp(level)
                 await asyncio.sleep(0.03)
                 await self._client.set_brightness(
@@ -216,22 +186,10 @@ class LightCoordinator(DataUpdateCoordinator):
                     await self._client.turn_off()
             case "scene":
                 await self._client.set_scene(int(value))
-            case _:
-                return False
 
-        self.state[key] = value
-
-        LOGGER.info("async_update_state: %s - %s", key, value)
-
-        self.async_set_updated_data(self.state)
+        LOGGER.debug("async_update_state: %s - %s", key, value)
         self._set_poll_mode(fast=True)
-
         return True
-
-    async def ensure_connected(self):
-        # Make sure we are connected
-        if not await self._client.connect():
-            raise ConnectionError("Not connected!")
 
     async def async_shutdown(self) -> None:
         await self._client.disconnect(force=True)
