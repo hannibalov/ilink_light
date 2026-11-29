@@ -1,6 +1,6 @@
 # iLink Ceiling Fan RF Controller
 
-> **Created by [@hannibalov](https://github.com/hannibalov)** (originally published as [hannibalov/ilinkceilingfan](https://github.com/hannibalov/ilinkceilingfan)). This is an original project, unrelated to the Bluetooth light integration's author: it is the 433 MHz RF sibling of the light integration in this repository. It is an ESPHome project and is **not** part of the `ilink_light` custom integration: the Marketplace only installs `custom_components/ilink_light`.
+> **Credit:** original work by [@hannibalov](https://github.com/hannibalov) (previously published as [hannibalov/ilinkceilingfan](https://github.com/hannibalov/ilinkceilingfan)). This is **Part 2** of the [iLink repository](../README.md); **Part 1**, the Bluetooth light integration, is a different project by Andrey Kunchev ([@donandren](https://github.com/donandren)). This ESPHome project is not installed by the Marketplace, which only installs `custom_components/ilink_light`.
 
 This project integrates "P&B FAN" (or generic iLink) 433 MHz RF ceiling fans into Home Assistant using an ESP32 and a CC1101 transceiver, running ESPHome.
 
