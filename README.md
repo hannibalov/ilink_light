@@ -58,6 +58,10 @@ Earlier versions kept all lights in a single config entry. On first start the fi
 
 Once the installation is complete, iLink Light will discover your iLink-compatible lights, either through Bluetooth auto-discovery or by manually adding them with their MAC addresses, and you can start controlling them through Home Assistant.
 
+## Ceiling fan (RF, ESPHome)
+
+Many of these ceiling lights come with a matching ceiling fan that is controlled over 433 MHz RF instead of Bluetooth. The [`esphome_ceiling_fan/`](esphome_ceiling_fan/README.md) folder contains an ESPHome (ESP32 + CC1101) project that exposes such a fan to Home Assistant, along with the captured remote codes and research notes. It is a separate firmware project and is not installed by the Marketplace.
+
 ## Support and Contribution
 
 If you encounter issues or have suggestions for improvement, feel free to [open an issue](https://github.com/hannibalov/ilink_light/issues). Contributions are welcome!
