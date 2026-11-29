@@ -1,26 +1,35 @@
+from __future__ import annotations
+
 import asyncio
 import datetime as dt
 import functools
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_TEMP_KELVIN,
     ATTR_RGB_COLOR,
 )
-from homeassistant.core import HassJob, HassJobType
+from homeassistant.core import HassJob, HassJobType, HomeAssistant
 from homeassistant.helpers import device_registry, event
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .commands import ColorTempLevelUtil, ResponseStatus
 from .const import (
-    LOGGER,
     CONF_MAC,
     CONF_NAME,
     CONF_SCAN_INTERVAL,
     CONF_SCAN_INTERVAL_FAST,
+    DEFAULT_SCAN_INTERVAL,
+    DEFAULT_SCAN_INTERVAL_FAST,
+    DOMAIN,
+    LOGGER,
 )
 from .light_bt_client import LightBtClient
+
+if TYPE_CHECKING:
+    from . import ILinkConfigEntry
 
 
 class LightState(StrEnum):
@@ -44,21 +53,23 @@ class LightCoordinator(DataUpdateCoordinator):
     _unsub_update_state: event.CALLBACK_TYPE | None = None
     _concurent_update_state = 0
 
-    def __init__(self, hass, device_id, conf):
-        self.device_id = device_id
-        self.device_name = conf[CONF_NAME]
-        self.address = conf[CONF_MAC]
-        self._normal_poll_interval = int(conf[CONF_SCAN_INTERVAL])
-        self._fast_poll_interval = int(conf[CONF_SCAN_INTERVAL_FAST])
+    def __init__(self, hass: HomeAssistant, entry: ILinkConfigEntry) -> None:
+        self.device_name = entry.data[CONF_NAME]
+        self.address = entry.data[CONF_MAC]
+        self._normal_poll_interval = int(
+            entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        )
+        self._fast_poll_interval = int(
+            entry.options.get(CONF_SCAN_INTERVAL_FAST, DEFAULT_SCAN_INTERVAL_FAST)
+        )
 
-        """Initialize coordinator parent"""
         super().__init__(
             hass,
             LOGGER,
+            config_entry=entry,
             name="iLink Light: " + self.device_name,
             # let's give at least 30 seconds for initial connect to device
             update_interval=dt.timedelta(seconds=30),
-            update_method=self.async_update,
         )
 
         self._client = LightBtClient(hass, self.address, self._client_status_updated)
@@ -96,7 +107,7 @@ class LightCoordinator(DataUpdateCoordinator):
     async def _disconnect(self):
         await self._client.disconnect()
 
-    async def async_update(self):
+    async def _async_update_data(self):
         # skip update if we are sending commands right now
         if self._client.busy:
             self._set_poll_mode(fast=True)
@@ -125,12 +136,14 @@ class LightCoordinator(DataUpdateCoordinator):
             if self._client.service_info is not None:
                 self._initialized = True
                 reg = device_registry.async_get(self.hass)
-                reg.async_update_device(
-                    self.device_id,
-                    name=self._client.service_info.name,
-                    manufacturer=self._client.device_manifacturer,
-                    hw_version=self._client.device_version,
-                )
+                if device := reg.async_get_device_by_identifier(
+                    (DOMAIN, self.address), self.config_entry.entry_id
+                ):
+                    reg.async_update_device(
+                        device.id,
+                        manufacturer=self._client.device_manifacturer,
+                        hw_version=self._client.device_version,
+                    )
         except Exception as e:
             LOGGER.warning("Failed to initialize %s: %s", self.address, str(e))
 
@@ -164,7 +177,7 @@ class LightCoordinator(DataUpdateCoordinator):
         else:
             await self._async_update_state(key, value)
 
-    async def _async_update_state_debounced(self, date, key: LightState, value) -> bool:
+    async def _async_update_state_debounced(self, date, key, value) -> None:
         self._unsub_update_state = None
         self._concurent_update_state = 0
         LOGGER.debug(

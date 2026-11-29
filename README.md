@@ -1,5 +1,7 @@
 # iLink Light - Home Assistant Custom Component
 
+> **Credits:** this integration was created by **Andrey Kunchev ([@donandren](https://github.com/donandren))** — see the original project at [donandren/ilink_light](https://github.com/donandren/ilink_light). This repository is a fork maintained by [@hannibalov](https://github.com/hannibalov) that modernizes it for the Home Assistant Marketplace (2026.11+). All credit for the reverse-engineered protocol and the original implementation goes to the original author. Released under the original MIT license.
+
 ## Overview
 
 **iLink Light** is a custom component for Home Assistant that provides seamless integration with iLink-compatible lights. While it is not directly compatible with the iLink app, it serves as a replacement, allowing you to control and automate your iLink-compatible lights through Home Assistant. This custom component offers an enhanced and more flexible experience compared to the original iLink app.
@@ -18,7 +20,7 @@ Those lights are an affordable smart lighting solution that can be easily found 
 
 - **Bluetooth Auto-Discovery:** iLink Light supports auto-discovery of iLink-compatible lights via Bluetooth. The component can automatically detect lamps in your vicinity, simplifying the setup process.
 
-- **Manual Addition by MAC Address:** Alternatively, you can manually add iLink-compatible lights by specifying their MAC addresses in the Home Assistant configuration.
+- **Manual Addition by MAC Address:** Alternatively, you can manually add iLink-compatible lights by typing their MAC address.
 
 - **Smart Lighting Control:** Leverage Home Assistant's powerful automation capabilities to create scenes, schedules, and more, enhancing your lighting experience.
 
@@ -32,23 +34,25 @@ Those lights are an affordable smart lighting solution that can be easily found 
 
 ### Prerequisites
 
-- **Home Assistant:** Make sure you have [Home Assistant](https://home-assistant.io) installed and running on your system.
+- **Home Assistant 2026.11 or newer** with a working Bluetooth adapter or [Bluetooth proxy](https://www.home-assistant.io/integrations/bluetooth/).
 
-- **HACS:** Install [Home Assistant Community Store](https://hacs.xyz/) to simplify the management of custom components.
+### Installation (Marketplace)
 
-- **iLink Light:** Install iLink Light through HACS by adding it to your HACS integrations using the custom repository link: [https://github.com/donandren/ilink_light](https://github.com/donandren/ilink_light).
+Since Home Assistant 2026.11 HACS is built into core as the **Marketplace**; a separate HACS install is no longer needed (or possible).
 
-### Installation
+1. In Home Assistant open **Settings → Marketplace**.
+2. Add this repository as a custom repository: `https://github.com/hannibalov/ilink_light` (type: integration). You will be asked to sign in to GitHub with the device code flow.
+3. Find **iLink Light**, install it and restart Home Assistant.
 
-1. Open HACS in the Home Assistant frontend.
+Docs: [Marketplace](https://www.home-assistant.io/integrations/marketplace/).
 
-2. Navigate to "Integrations" and click on the "+ Explore & Add Repositories" button.
+### Adding a light
 
-3. Paste the custom repository link [https://github.com/donandren/ilink_light](https://github.com/donandren/ilink_light) into the repository URL field and click "Add."
+Lights are auto-discovered over Bluetooth. Each light is its own config entry: accept the discovery notification, or use **Settings → Devices & services → Add integration → iLink Light** and pick the light (or type its MAC address). Scan intervals are configured per light through **Configure**.
 
-4. Once added, find "iLink Light" in the list, click on it, and follow the installation instructions.
+### Upgrading from 0.1.x
 
-5. Restart your Home Assistant instance.
+Earlier versions kept all lights in a single config entry. On first start the first light keeps its entry and entity; the other lights are re-created as separate entries (their entities are recreated, so entity IDs/history of those lights may change). The light entity is now named after the device (`light.<name>` instead of `light.<name>_light` for newly created ones).
 
 ## Usage
 
@@ -56,11 +60,15 @@ Once the installation is complete, iLink Light will discover your iLink-compatib
 
 ## Support and Contribution
 
-If you encounter issues or have suggestions for improvement, feel free to [open an issue](https://github.com/donandren/ilink_light/issues). Contributions are welcome!
+If you encounter issues or have suggestions for improvement, feel free to [open an issue](https://github.com/hannibalov/ilink_light/issues). Contributions are welcome!
 
 ## Disclaimer
 
 This project is not affiliated with or endorsed by the creators of iLink app or Home Assistant. Use at your own risk.
+
+## Credits
+
+Original integration by Andrey Kunchev ([@donandren](https://github.com/donandren)), https://github.com/donandren/ilink_light.
 
 ## License
 
