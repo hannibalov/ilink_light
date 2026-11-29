@@ -98,16 +98,118 @@ async def test_commands_are_serialized_in_order(hass, fake, make_client):
     assert sent == [10, 20, 30]
 
 
-async def test_write_error_drops_connection(hass, fake, make_client):
+async def test_write_error_reconnects_and_resends(hass, fake, make_client):
+    clients, est = fake
+    client = make_client()
+    await client.turn_on()
+    clients[0].write_gatt_char.side_effect = OSError("stale connection")
+    await client.turn_off()  # no error: sent again on a new connection
+    assert est.await_count == 2
+    assert not clients[0].is_connected
+    assert len(clients[1].writes) == 1
+
+
+async def test_write_error_twice_raises_and_drops_connection(hass, fake, make_client):
     clients, est = fake
     client = make_client()
     await client.turn_on()
     clients[0].write_gatt_char.side_effect = OSError("boom")
+
+    async def broken(*args, **kwargs):
+        c = FakeBleak()
+        c.write_gatt_char.side_effect = OSError("still broken")
+        clients.append(c)
+        return c
+
+    est.side_effect = broken
     with pytest.raises(OSError):
         await client.turn_on()
     assert not client.is_connected()
-    await client.turn_on()  # reconnects
-    assert est.await_count == 2
+
+
+async def test_first_write_without_answer_is_sent_again(hass, fake, make_client):
+    clients, est = fake
+    calls = 0
+
+    async def slow_then_fast(char, data, response=True):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await asyncio.sleep(10)
+
+    client = make_client()
+    with patch.object(mod, "FIRST_WRITE_TIMEOUT_SECONDS", 0.05):
+        # connect first so we can install the failing write on the new connection
+        original = est.side_effect
+
+        async def establish(*args, **kwargs):
+            c = await original(*args, **kwargs)
+            c.write_gatt_char.side_effect = slow_then_fast
+            return c
+
+        est.side_effect = establish
+        await client.turn_on()
+    assert calls == 2  # same connection, command sent twice
+    assert est.await_count == 1
+
+
+async def test_slow_ack_on_warm_connection_is_not_resent(hass, fake, make_client):
+    clients, est = fake
+    client = make_client()
+    await client.turn_on()  # opens the connection
+    calls = 0
+
+    async def never_acks(char, data, response=True):
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(10)
+
+    clients[0].write_gatt_char.side_effect = never_acks
+    with patch.object(mod, "WRITE_TIMEOUT_SECONDS", 0.05):
+        await client.turn_off()  # treated as sent, no error
+    assert calls == 1
+    assert est.await_count == 1
+
+
+async def test_warm_writes_skip_the_acknowledgement_when_supported(
+    hass, fake, make_client
+):
+    clients, est = fake
+    original = est.side_effect
+
+    async def establish(*args, **kwargs):
+        c = await original(*args, **kwargs)
+        char = MagicMock()
+        char.properties = ["write", "write-without-response"]
+        c.services = MagicMock()
+        c.services.get_characteristic.return_value = char
+        return c
+
+    est.side_effect = establish
+    client = make_client()
+    await client.turn_on()
+    await client.turn_off()
+    responses = [c.kwargs["response"] for c in clients[0].write_gatt_char.call_args_list]
+    assert responses == [True, False]  # first write confirmed, the rest not
+
+
+async def test_writes_always_confirmed_when_not_supported(hass, fake, make_client):
+    clients, _ = fake
+    client = make_client()
+    await client.turn_on()
+    await client.turn_off()
+    responses = [c.kwargs["response"] for c in clients[0].write_gatt_char.call_args_list]
+    assert responses == [True, True]
+
+
+async def test_connection_retries_look_up_the_device_again(hass, fake, make_client):
+    _, est = fake
+    client = make_client()
+    await client.turn_on()
+    callback = est.call_args.kwargs["ble_device_callback"]
+    better = BLEDevice(MAC.upper(), "other-proxy", {})
+    with patch.object(mod.bluetooth, "async_ble_device_from_address", return_value=better):
+        assert callback() is better
 
 
 async def test_connect_failure_raises_connection_error(hass, fake, make_client):

@@ -27,6 +27,9 @@ from .const import LOGGER
 # phone app can connect).
 IDLE_DISCONNECT_SECONDS = 30
 WRITE_TIMEOUT_SECONDS = 1
+# The first write on a fresh connection is the one most likely to get lost, so it
+# is confirmed (longer timeout) and sent again once if the light does not answer.
+FIRST_WRITE_TIMEOUT_SECONDS = 3
 
 
 class LightBtClient:
@@ -46,6 +49,8 @@ class LightBtClient:
         self._status: ResponseStatus | None = None
         self._lock = asyncio.Lock()
         self._idle_unsub = None
+        self._write_without_response = False
+        self._fresh = False  # True until the first write on a new connection
         self.service_info: BluetoothServiceInfoBleak | None = None
         self.device_manifacturer: str | None = None
         self.device_version: str | None = None
@@ -111,7 +116,9 @@ class LightBtClient:
                 self._ble_device.name or self._address,
                 disconnected_callback=self._on_disconnected,
                 max_attempts=retries,
-                ble_device_callback=lambda: self._ble_device,
+                # look the device up again on every attempt so a retry can use a
+                # better adapter / Bluetooth proxy than the one that just failed
+                ble_device_callback=self._latest_ble_device,
             )
             await client.start_notify(
                 CHARACTERISTIC_REQUEST_STATUS, self._notification_handler
@@ -126,11 +133,29 @@ class LightBtClient:
             return False
 
         self._bt_client = client
+        self._write_without_response = self._supports_write_without_response(client)
+        self._fresh = True
         self._read_advertisement_info()
         LOGGER.debug(
             "Connected to %s in %.2fs", self._address, time.monotonic() - started
         )
         return True
+
+    def _latest_ble_device(self) -> BLEDevice:
+        device = bluetooth.async_ble_device_from_address(
+            self._hass, self._address.upper(), connectable=True
+        )
+        if device:
+            self._ble_device = device
+        return self._ble_device
+
+    @staticmethod
+    def _supports_write_without_response(client: BleakClient) -> bool:
+        try:
+            char = client.services.get_characteristic(CHARACTERISTIC_SEND_CMD)
+            return "write-without-response" in char.properties
+        except Exception:  # noqa: BLE001
+            return False
 
     async def connect(self, retries: int = 3) -> bool:
         """Open the connection (used e.g. to warm it up before commands)."""
@@ -181,31 +206,56 @@ class LightBtClient:
                 await self._callback(status)
 
     async def _send_command(self, command: str) -> None:
-        """Send a command, opening the connection first if necessary."""
+        """Send a command, opening the connection first if necessary.
+
+        Commands set absolute values, so sending one twice is harmless. That is
+        used to recover the first command after (re)connecting, which is the one
+        that tends to get lost.
+        """
         async with self._lock:
-            if not await self._ensure_connected():
-                raise ConnectionError(f"Not able to connect to {self._address}")
-            started = time.monotonic()
-            try:
-                async with asyncio.timeout(WRITE_TIMEOUT_SECONDS):
-                    await self._bt_client.write_gatt_char(
-                        CHARACTERISTIC_SEND_CMD, bytes.fromhex(command), response=True
+            for attempt in (1, 2):
+                if not await self._ensure_connected():
+                    raise ConnectionError(f"Not able to connect to {self._address}")
+                # A warm connection can take the command without waiting for the
+                # light's (slow) acknowledgement, which would block the next write.
+                fresh = self._fresh
+                self._fresh = False
+                confirm = fresh or not self._write_without_response
+                timeout = FIRST_WRITE_TIMEOUT_SECONDS if fresh else WRITE_TIMEOUT_SECONDS
+                started = time.monotonic()
+                try:
+                    async with asyncio.timeout(timeout):
+                        await self._bt_client.write_gatt_char(
+                            CHARACTERISTIC_SEND_CMD,
+                            bytes.fromhex(command),
+                            response=confirm,
+                        )
+                except TimeoutError:
+                    if fresh and attempt == 1:
+                        LOGGER.debug(
+                            "no answer to first write to %s, sending again", self._address
+                        )
+                        continue
+                    # The light executes the command immediately but its write
+                    # acknowledgement can take seconds; there is nothing to wait for.
+                    LOGGER.debug("write ack timed out for %s", self._address)
+                except Exception as err:
+                    # Connection is likely stale: drop it and try once more on a new one
+                    await self.disconnect()
+                    if attempt == 2:
+                        raise
+                    LOGGER.debug(
+                        "write to %s failed (%s), reconnecting", self._address, err
                     )
-            except TimeoutError:
-                # The light executes the command immediately but its write
-                # acknowledgement can take seconds; there is nothing to wait for.
-                LOGGER.debug("write ack timed out for %s", self._address)
-            except Exception:
-                # Connection is likely stale: drop it so the next command reconnects
-                await self.disconnect()
-                raise
-            LOGGER.debug(
-                "sent %s to %s in %.3fs",
-                command,
-                self._address,
-                time.monotonic() - started,
-            )
-            self._reset_idle()
+                    continue
+                LOGGER.debug(
+                    "sent %s to %s in %.3fs",
+                    command,
+                    self._address,
+                    time.monotonic() - started,
+                )
+                self._reset_idle()
+                return
 
     async def request_status_update(self) -> None:
         LOGGER.debug("request_status_update %s", self._address)
