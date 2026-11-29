@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import zlib
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -52,6 +53,8 @@ class LightCoordinator(DataUpdateCoordinator):
     def __init__(self, hass: HomeAssistant, entry: ILinkConfigEntry) -> None:
         self.device_name = entry.data[CONF_NAME]
         self.address = entry.data[CONF_MAC]
+        # Spread the polls of several lights so they do not all connect at once
+        self._poll_jitter = zlib.crc32(self.address.encode()) % 20
         self._normal_poll_interval = int(
             entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
         )
@@ -65,12 +68,14 @@ class LightCoordinator(DataUpdateCoordinator):
             config_entry=entry,
             name="iLink Light: " + self.device_name,
             # let's give at least 30 seconds for initial connect to device
-            update_interval=dt.timedelta(seconds=30),
+            update_interval=dt.timedelta(seconds=30 + self._poll_jitter),
         )
 
         self._client = LightBtClient(hass, self.address, self._client_status_updated)
         # Commands (which can be several writes) must not interleave
         self._command_lock = asyncio.Lock()
+        # Newest value per setting for commands still waiting for their turn
+        self._pending: dict[LightState | str, list] = {}
 
         # Initialize state in case of new integration
         self.data = {}
@@ -91,7 +96,11 @@ class LightCoordinator(DataUpdateCoordinator):
 
     def _set_poll_mode(self, fast: bool):
         self._fast_poll_count = 0 if fast else -1
-        interval = self._fast_poll_interval if fast else self._normal_poll_interval
+        interval = (
+            self._fast_poll_interval
+            if fast
+            else self._normal_poll_interval + self._poll_jitter
+        )
         self.update_interval = dt.timedelta(seconds=interval)
         self._schedule_refresh()
 
@@ -142,12 +151,12 @@ class LightCoordinator(DataUpdateCoordinator):
         return self.data
 
     async def async_update_state(self, key: LightState | str, value) -> bool:
-        """Send one command to the light (commands are queued, never dropped)."""
-        async with self._command_lock:
-            return await self._async_update_state(key, value)
+        """Send one command to the light.
 
-    async def _async_update_state(self, key: LightState | str, value) -> bool:
-        level = None
+        The new value is shown right away. Commands are sent one at a time; when
+        a command for the same setting is still waiting (e.g. a slider being
+        dragged), it is replaced by the newest value instead of queueing a stale one.
+        """
         if key == LightState.COLORTEMP:
             level = ColorTempLevelUtil.color_temp_to_level(int(value))
             value = ColorTempLevelUtil.level_to_color_temp(level)
@@ -159,14 +168,35 @@ class LightCoordinator(DataUpdateCoordinator):
         ):
             return False
 
-        # Show the new state right away; the real status confirms it on the next poll
+        # The real status confirms (or corrects) it on the next poll
         self.state[key] = value
         self.async_set_updated_data(self.state)
 
+        if waiting := self._pending.get(key):
+            waiting[0] = value  # the command already waiting sends the newest value
+            return True
+
+        entry = [value]
+        self._pending[key] = entry
+        try:
+            async with self._command_lock:
+                # from here on new commands for this setting queue up behind us
+                if self._pending.get(key) is entry:
+                    del self._pending[key]
+                await self._async_send(key, entry[0])
+        finally:
+            if self._pending.get(key) is entry:  # cancelled while waiting
+                del self._pending[key]
+            # poll soon: confirms the command, or restores the real state if it failed
+            self._set_poll_mode(fast=True)
+        return True
+
+    async def _async_send(self, key: LightState | str, value) -> None:
         match key:
             case LightState.BRIGHTNESS:
                 await self._client.set_brightness(int(value))
             case LightState.COLORTEMP:
+                level = ColorTempLevelUtil.color_temp_to_level(int(value))
                 await self._client.set_white_temp(level)
                 await asyncio.sleep(0.03)
                 await self._client.set_brightness(
@@ -186,10 +216,7 @@ class LightCoordinator(DataUpdateCoordinator):
                     await self._client.turn_off()
             case "scene":
                 await self._client.set_scene(int(value))
-
         LOGGER.debug("async_update_state: %s - %s", key, value)
-        self._set_poll_mode(fast=True)
-        return True
 
     async def async_shutdown(self) -> None:
         await self._client.disconnect(force=True)
