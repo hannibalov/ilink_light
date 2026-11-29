@@ -1,81 +1,41 @@
-{    
-	"title": "iLink Light",
-    "config": {         
-        "step": {                    
-            "add_device": { 
-				"title": "iLink Light: Add device",
-                "description": "Enter your device details.", 
-                "data": {                     
-                    "name": "Name of device",                     
-                    "mac": "MAC Address",                                  
-                    "scan_interval": "Scan Interval in seconds",
-                    "scan_interval_fast": "Fast Scan Interval in seconds"  						
-                }                                                            
-            }
-        },
-		"error": {
-			"cannot_connect": "Failed to connect"
-		},
-		"abort": {
-            "add_success": "Device {dev_name} successfully added",
-			"already_configured": "Integration already exists",
-            "device_already_configured": "Device {dev_name} is already configured"
-		}
-    },
-    "options": {
-        "step": {
-            "init": {
-				"title": "iLink Light BLE Configuration",
-                "description": "Please select the desired action."
-            },
-            "add_device": {
-				"title": "iLink Light BLE: Add device",
-                "description": "Enter your device details.",
-                "data": {
-                    "name": "Name of device",
-                    "mac": "MAC Address",
-                    "scan_interval": "Scan Interval in seconds",
-                    "scan_interval_fast": "Fast Scan Interval in seconds"
-                }
-            },
-            "edit_device": {
-				"title": "iLink Light BLE: Edit device",
-                "description": "Enter new device details for {dev_name}",
-                "data": {
-                    "name": "Name of device",
-                    "mac": "MAC Address",
-                    "scan_interval": "Scan Interval in seconds",
-                    "scan_interval_fast": "Fast Scan Interval in seconds"
-                }
-            },
-            "remove_device": {
-                "title": "iLink Light BLE: Remove device",
-                "description": "Select device to remove.",
-                "data": {}
-            },
-            "select_edit_device": {
-				"title": "iLink Light BLE: Edit Device",
-                "description": "Select device to edit.",
-                "data": {}
-            }
-        },
-		"error": {
-			"cannot_connect": "Failed to connect"
-		},
-		"abort": {
-            "add_success": "Device {dev_name} successfully added",
-			"already_configured": "Device {dev_name} is already configured",
-            "edit_success": "Device {dev_name} edited",
-            "remove_success": "Device {dev_name} removed"
-		}
-    },
-    "selector": {
-        "action": {
-            "options": {
-                "add_device": "Add device",
-                "edit_device": "Edit device",
-                "remove_device": "Remove device"
-            }
+{
+  "title": "iLink Light",
+  "config": {
+    "flow_title": "{name} ({address})",
+    "step": {
+      "user": {
+        "title": "Add an iLink Light",
+        "description": "Select a discovered light or type its Bluetooth MAC address. The light must be powered on and within range of a Bluetooth adapter or proxy.",
+        "data": {
+          "name": "Name of device",
+          "mac": "MAC address"
         }
+      },
+      "bluetooth_confirm": {
+        "title": "Add an iLink Light",
+        "description": "Do you want to set up the light with address {address}?",
+        "data": {
+          "name": "Name of device"
+        }
+      }
+    },
+    "error": {
+      "device_not_found": "The light is not currently visible to Home Assistant. Make sure it is on and in range.",
+      "invalid_mac": "Invalid MAC address"
+    },
+    "abort": {
+      "already_configured": "This light is already configured"
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "iLink Light options",
+        "data": {
+          "scan_interval": "Scan interval in seconds",
+          "scan_interval_fast": "Fast scan interval in seconds (used briefly after a command)"
+        }
+      }
+    }
+  }
 }

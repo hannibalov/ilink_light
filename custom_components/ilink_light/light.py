@@ -8,39 +8,23 @@ from homeassistant.components.light import (
     ATTR_RGB_COLOR,
     ColorMode,
     LightEntity,
-    LightEntityDescription,
     LightEntityFeature,
 )
-from homeassistant.const import CONF_DEVICES
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from . import ILinkConfigEntry
 from .commands import ColorTempLevelUtil, Scenes
-from .const import CONF_NAME, DOMAIN, LOGGER
 from .coordinator import LightCoordinator, LightState
 from .entity import iLinkLightBaseEntity
 
-light_description = LightEntityDescription(
-    key="light",
-    name="Light",
-)
-
-
-async def async_setup_entry(hass, config_entry, async_add_entities):
-    ha_entities = []
-
-    for device_id in config_entry.data[CONF_DEVICES]:
-        LOGGER.debug("Starting iLink lights: %s", config_entry.data[CONF_DEVICES])
-        LOGGER.debug(
-            "Starting iLink lights: %s",
-            config_entry.data[CONF_DEVICES][device_id][CONF_NAME],
-        )
-
-        # Find coordinator for this device
-        coordinator = hass.data[DOMAIN][CONF_DEVICES][device_id]
-
-        # Create entities for this device
-        ha_entities.append(iLinkLightEntity(coordinator, light_description))
-
-    async_add_entities(ha_entities, True)
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ILinkConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the light of a config entry."""
+    async_add_entities([iLinkLightEntity(entry.runtime_data)])
 
 
 class iLinkLightEntity(iLinkLightBaseEntity, LightEntity):
@@ -54,11 +38,10 @@ class iLinkLightEntity(iLinkLightBaseEntity, LightEntity):
     _attr_color_mode = ColorMode.COLOR_TEMP
     _attr_supported_features = LightEntityFeature.EFFECT
     _attr_effect = None
+    _attr_name = None  # the light is the main feature of the device
 
-    def __init__(
-        self, coordinator: LightCoordinator, description: LightEntityDescription
-    ) -> None:
-        super().__init__(coordinator, description)
+    def __init__(self, coordinator: LightCoordinator) -> None:
+        super().__init__(coordinator)
         self._attr_effect_list = ["100%", "Sleep"] + Scenes.all()
 
     @property

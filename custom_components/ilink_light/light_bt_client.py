@@ -1,12 +1,13 @@
 import asyncio
-from typing import Awaitable, Callable
+from collections.abc import Awaitable, Callable
 
-import async_timeout
-from bleak import BleakClient, BleakGATTCharacteristic, BLEDevice
+from bleak import BleakGATTCharacteristic
+from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
-from home_assistant_bluetooth import BluetoothServiceInfoBleak
+from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
 
 from homeassistant.components import bluetooth
+from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 
 from .commands import (
     CHARACTERISTIC_REQUEST_STATUS,
@@ -116,37 +117,32 @@ class LightBtClient:
         if self._connecting:
             return False
 
-        tries = 0
         self._connecting = True
-
         LOGGER.debug("Connecting to %s", self._address)
-        while tries < retries:
-            tries += 1
-
-            try:
-                if self._bt_client is None:
-                    ble_device = bluetooth.async_ble_device_from_address(
-                        self._hass, self._address.upper()
-                    )
-                    if ble_device:
-                        self._ble_device = ble_device
-                    if not self._ble_device:
-                        raise BleakError(
-                            f"A device with address {self._address} could not be found."
-                        )
-                    self._bt_client = BleakClient(self._ble_device)
-                ret = await self._bt_client.connect()
-                if ret:
-                    LOGGER.debug("Connected to %s", self._address)
-                    await self._initialize()
-                    break
-            except Exception as e:
-                if tries == retries:
-                    LOGGER.info("Not able to connect to %s! %s", self._address, str(e))
-                else:
-                    LOGGER.debug("Retrying %s", self._address)
-                    await asyncio.sleep(1)
-        self._connecting = False
+        try:
+            ble_device = bluetooth.async_ble_device_from_address(
+                self._hass, self._address.upper(), connectable=True
+            )
+            if ble_device:
+                self._ble_device = ble_device
+            if not self._ble_device:
+                raise BleakError(
+                    f"A device with address {self._address} could not be found."
+                )
+            self._bt_client = await establish_connection(
+                BleakClientWithServiceCache,
+                self._ble_device,
+                self._ble_device.name or self._address,
+                max_attempts=retries,
+                ble_device_callback=lambda: self._ble_device,
+            )
+            LOGGER.debug("Connected to %s", self._address)
+            await self._initialize()
+        except Exception as e:
+            self._bt_client = None
+            LOGGER.info("Not able to connect to %s! %s", self._address, str(e))
+        finally:
+            self._connecting = False
         return self.is_connected()
 
     async def disconnect(
@@ -169,8 +165,8 @@ class LightBtClient:
                 await self._bt_client.disconnect()
             except Exception as e:
                 LOGGER.warning("Error disconnecting %s! %s", self._address, str(e))
-            if self.status is None:
-                self._bt_client = None
+        # bleak clients must not be reused between connections
+        self._bt_client = None
 
     @property
     def status(self) -> ResponseStatus | None:
@@ -194,7 +190,7 @@ class LightBtClient:
     async def _send_command(self, command: str) -> None:
         LOGGER.debug("send command %s: %s", self._address, command)
         try:
-            async with async_timeout.timeout(1):
+            async with asyncio.timeout(1):
                 await self._write_uuid(CHARACTERISTIC_SEND_CMD, bytes.fromhex(command))
             self._send_command_err_count = 0
             # command is exected immediatelly, but client sometime waits for 10 seconds
