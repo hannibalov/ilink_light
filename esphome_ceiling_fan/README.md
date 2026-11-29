@@ -50,6 +50,10 @@ Due to an open bug in ESPHome's CC1101 component regarding `gdo0_pin` routing, *
 
 Once flashed, Home Assistant will automatically discover the ESPHome device. The `esphome_final.yaml` configuration exposes standard Fan entities (with speeds 1-6, forward/reverse, and breeze modes) that behave exactly like the physical remote.
 
+## Arduino sketches (historical)
+
+`emitter/` and `receiver/` are early Arduino experiments with cheap FS1000A modules (see `HYPOTHESES.md`). They need the third-party [rc-switch](https://github.com/sui77/rc-switch) library, which is **not** bundled here: install it from the Arduino Library Manager (`rc-switch`). The ESPHome setup above does not need it.
+
 ## Adding New Fans (Capturing Codes)
 
 If you have a different remote or need to capture new codes:
