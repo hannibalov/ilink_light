@@ -25,9 +25,11 @@ from .const import (
     CONF_MAC,
     CONF_NAME,
     CONF_SCAN_INTERVAL,
+    CONF_KEEP_ALIVE,
     CONF_SCAN_INTERVAL_FAST,
     DEFAULT_NAME,
     DEFAULT_SCAN_INTERVAL,
+    DEFAULT_KEEP_ALIVE,
     DEFAULT_SCAN_INTERVAL_FAST,
     DOMAIN,
 )
@@ -41,6 +43,7 @@ OPTIONS_SCHEMA = vol.Schema(
         vol.Optional(
             CONF_SCAN_INTERVAL_FAST, default=DEFAULT_SCAN_INTERVAL_FAST
         ): INTERVAL,
+        vol.Optional(CONF_KEEP_ALIVE, default=DEFAULT_KEEP_ALIVE): bool,
     }
 )
 

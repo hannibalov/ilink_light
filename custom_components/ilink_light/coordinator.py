@@ -17,10 +17,12 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .commands import ColorTempLevelUtil, ResponseStatus
 from .const import (
+    CONF_KEEP_ALIVE,
     CONF_MAC,
     CONF_NAME,
     CONF_SCAN_INTERVAL,
     CONF_SCAN_INTERVAL_FAST,
+    DEFAULT_KEEP_ALIVE,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SCAN_INTERVAL_FAST,
     DOMAIN,
@@ -71,7 +73,12 @@ class LightCoordinator(DataUpdateCoordinator):
             update_interval=dt.timedelta(seconds=30 + self._poll_jitter),
         )
 
-        self._client = LightBtClient(hass, self.address, self._client_status_updated)
+        self._client = LightBtClient(
+            hass,
+            self.address,
+            self._client_status_updated,
+            keep_alive=entry.options.get(CONF_KEEP_ALIVE, DEFAULT_KEEP_ALIVE),
+        )
         # Commands (which can be several writes) must not interleave
         self._command_lock = asyncio.Lock()
         # Newest value per setting for commands still waiting for their turn
